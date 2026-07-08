@@ -10,6 +10,7 @@
 #   ./build.sh --llm-model deepseek-chat        # CLI 覆盖配置文件中的值
 #   ./build.sh --embed                          # 嵌入扫描资源（不加 emptytemplates/noembed tag）
 #   ./build.sh --ioa                            # 同时编译 ioa server 二进制
+#   ./build.sh --pack                           # upx --best 压缩 + zip -9 打包，对齐官方 ~37MB 产物
 
 set -euo pipefail
 
@@ -22,6 +23,7 @@ OUTPUT_DIR="dist"
 GENERATE_ONLY=false
 EMBED_RESOURCES=false
 BUILD_IOA=false
+PACK_BINARY=false
 QUICK_TARGET=""
 PROFILE="mini"
 AISCAN_BIN="aiscan"
@@ -75,6 +77,7 @@ while [[ $# -gt 0 ]]; do
         -g|--ldflags)       GENERATE_ONLY=true; shift ;;
         --embed)            EMBED_RESOURCES=true; shift ;;
         --ioa)              BUILD_IOA=true; shift ;;
+        --pack)             PACK_BINARY=true; shift ;;
         --profile)          PROFILE="$2"; shift 2 ;;
         --llm-provider)     OPT_PROVIDER="$2"; shift 2 ;;
         --llm-base-url)     OPT_BASE_URL="$2"; shift 2 ;;
@@ -106,6 +109,7 @@ aiscan 构建脚本
   --output DIR          输出目录 (默认: dist)
   --embed               嵌入扫描资源（不加 emptytemplates/noembed tag）
   --ioa                 (已废弃, ioa serve 已集成到 aiscan 主二进制)
+  --pack                upx --best 压缩二进制 + zip -9 打包，对齐官方 ~37MB 产物
   --profile PROFILE     构建配置: agent (~28MB), mini (默认, ~77MB), full (~123MB)
 
 LLM 覆盖（优先级高于 aiscan.yaml）:
@@ -139,6 +143,7 @@ Web Search:
   ./build.sh --cyberhub-url http://10.0.0.1:9000 --cyberhub-key mykey
   ./build.sh --llm-provider deepseek --llm-model deepseek-chat
   ./build.sh --embed                            # 嵌入资源的完整构建
+  ./build.sh --pack                            # upx 压缩 + zip 打包，对齐官方产物大小
   ./build.sh -g                                 # 打印 ldflags（用于自定义构建命令）
   ./build.sh --profile agent -o linux/amd64      # agent 构建 (仅 agent REPL + Arsenal, 无内置扫描器)
   ./build.sh --profile full -o linux/amd64      # full 构建 (全部扫描器 + browser + recon + ioa)
@@ -300,6 +305,23 @@ build_one() {
     echo "  ${goos}/${goarch} -> ${output}"
     CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
         go build -trimpath -tags "$TAGS" -ldflags "$LDFLAGS" -buildvcs=false -o "$output" "$main_pkg"
+
+    # upx 压缩 + zip 打包（仅对 ELF/Mach-O 生效，跳过 windows）
+    if [ "$PACK_BINARY" = true ]; then
+        if [ "$goos" = "windows" ]; then
+            echo "    (跳过 upx: windows 暂不压缩)"
+        else
+            echo "    upx 压缩中..."
+            if upx --best --lzma -q "$output" >/dev/null 2>&1; then
+                :
+            else
+                echo "    upx 失败，保留未压缩二进制" >&2
+            fi
+        fi
+        echo "    zip 打包中..."
+        (cd "$OUTPUT_DIR" && zip -j -q -9 "${name}_${goos}_${goarch}.zip" "$(basename "$output")")
+        rm -f "$output"
+    fi
 }
 
 # 解析 OSARCH 列表
@@ -316,4 +338,8 @@ done
 
 echo ""
 echo "构建完成:"
-ls -lh "$OUTPUT_DIR"/aiscan* 2>/dev/null || true
+if [ "$PACK_BINARY" = true ]; then
+    ls -lh "$OUTPUT_DIR"/aiscan*.zip 2>/dev/null || true
+else
+    ls -lh "$OUTPUT_DIR"/aiscan* 2>/dev/null || true
+fi
