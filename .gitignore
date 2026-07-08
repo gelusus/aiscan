@@ -68,7 +68,7 @@ cms_xss.txt
 portal.html
 portal_full.html
 refer/
-agent
+/agent
 *.events.jsonl
 *.err.log
 *.out.log
